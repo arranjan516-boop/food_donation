@@ -22,6 +22,11 @@ $r = $stmt->fetch();
 
 if (!$r) { set_flash('error', 'Request not found.'); redirect(BASE_URL . 'recipient/my-requests.php'); }
 
+// Check if a delivery proof exists
+$pf = $pdo->prepare("SELECT dp.*, u.name AS uploader_name FROM delivery_proofs dp JOIN users u ON u.user_id = dp.uploaded_by WHERE dp.request_id = :r ORDER BY uploaded_at DESC LIMIT 1");
+$pf->execute([':r' => $rid]);
+$proof = $pf->fetch();
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
     $action = post('action');
@@ -50,10 +55,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$pf = $pdo->prepare("SELECT dp.*, u.name AS uploader_name FROM delivery_proofs dp JOIN users u ON u.user_id = dp.uploaded_by WHERE dp.request_id = :r ORDER BY uploaded_at DESC LIMIT 1");
-$pf->execute([':r' => $rid]);
-$proof = $pf->fetch();
-
 $myRating = $pdo->prepare("SELECT * FROM ngo_ratings WHERE request_id = :r AND recipient_id = :u LIMIT 1");
 $myRating->execute([':r' => $rid, ':u' => $uid]);
 $myRating = $myRating->fetch();
@@ -67,7 +68,6 @@ require_once __DIR__ . '/../includes/dashboard-header.php';
         <h2><?= sanitize($r['food_name']) ?></h2>
         <div class="flex gap-2" style="align-items:center;">
             <?= status_badge($r['status']) ?>
-            <!-- CHAT BUTTON (After Request) -->
             <a href="<?= BASE_URL ?>chat.php?donation_id=<?= (int)$r['donation_id'] ?>" class="btn btn-primary btn-sm">💬 Chat with NGO</a>
         </div>
     </div>
@@ -87,27 +87,36 @@ require_once __DIR__ . '/../includes/dashboard-header.php';
 <?php if ($proof): ?>
     <div class="card mb-3">
         <h3 class="card-title">📷 Delivery Proof</h3>
-        <img src="<?= PROOF_UPLOAD_URL . rawurlencode($proof['proof_image']) ?>" style="max-width:280px;border-radius:12px;" alt="">
+        <img src="<?= PROOF_UPLOAD_URL . rawurlencode($proof['proof_image']) ?>" style="max-width:280px;border-radius:12px;margin:10px 0" alt="">
+        <p class="text-muted">Uploaded by <?= sanitize($proof['uploader_name']) ?></p>
     </div>
 <?php endif; ?>
 
-<?php if ($r['donation_status'] !== 'completed'): ?>
+<!-- THE FIX: Only show Confirm button if a proof exists OR if the status is delivered -->
+<?php if (($r['status'] === 'accepted' && $proof) || $r['donation_status'] === 'delivered'): ?>
     <div class="card mb-3">
         <h3 class="card-title">Confirm Receipt</h3>
         <form method="post">
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="confirm_receipt">
-            <button class="btn btn-primary btn-lg">✅ Confirm Food Received</button>
+            <button class="btn btn-primary btn-lg" data-confirm="Confirm you have received the food?">✅ Confirm Food Received</button>
         </form>
+    </div>
+<?php elseif ($r['status'] === 'accepted' && !$proof): ?>
+    <div class="card mb-3">
+        <div class="toast toast-info">
+            ⏳ Waiting for the NGO/Collector to deliver the food and upload proof.
+        </div>
     </div>
 <?php endif; ?>
 
-<?php if ($r['donation_status'] === 'completed'): ?>
+<!-- RATING SECTION -->
+<?php if ($r['status'] === 'completed'): ?>
     <div class="card mb-3">
         <h3 class="card-title">Rate the NGO</h3>
         <?php if ($myRating): ?>
             <div class="toast toast-success">
-                ⭐ You rated this NGO <strong><?= str_repeat('★', $myRating['rating']) ?></strong>
+                ⭐ You rated this NGO <strong><?= str_repeat('★', $myRating['rating']) . str_repeat('☆', 5 - $myRating['rating']) ?></strong>
             </div>
         <?php else: ?>
             <form method="post">
